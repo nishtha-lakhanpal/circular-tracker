@@ -98,8 +98,8 @@ def label_pair(store, llm, direction_id, from_date, to_date, model_name=None):
     have = get_labels(store, direction_id, d["from_version"], d["to_version"])
     new = 0
     for c in d["changes"]:
-        if c["type"] not in ("modified", "renumbered+modified"):
-            continue                   # added / removed are substantive and pure renumbering is not, by definition
+        if c["type"] not in ("modified", "renumbered+modified") or c["para_no"] == "preamble":
+            continue                   # skip preamble (title, date, contents); added/removed are substantive, pure renumbering is not
         para = c["para_no"]
         if para in have:
             continue
