@@ -1,0 +1,7 @@
+.venv/
+__pycache__/
+data/raw/
+data/*.db
+data/llm_cache/
+.env
+eval/label_results_*.csv

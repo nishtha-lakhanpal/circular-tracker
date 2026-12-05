@@ -1,0 +1,15 @@
+direction_id,from_date,to_date,para_no,gold,why
+13159,2026-01-01,2026-07-01,12,substantive,quarterly profit conditions rewritten (audit / limited review)
+13159,2026-01-01,2026-07-01,21,substantive,Investment Fluctuation Reserve deleted from Tier 2
+13159,2026-01-01,2026-07-01,34,substantive,new 34A: zero risk weight for ECLGS 5.0
+13159,2026-01-01,2026-07-01,42,formatting,table header extracted in a different order
+13159,2026-01-01,2026-07-01,49,substantive,"""originating at IFSC"" removed"
+13159,2026-01-01,2026-07-01,84,substantive,CME rule for payment commitments replaced
+13159,2026-01-01,2026-07-01,85,substantive,new add-on factors for equities and commodities
+13159,2026-01-01,2026-07-01,118,formatting,table title replaced by column header in extraction
+13159,2026-01-01,2026-07-01,132,substantive,"""originating at IFSC"" removed"
+13159,2026-01-01,2026-07-01,163,formatting,table header moved
+13159,2026-01-01,2026-07-01,188,formatting,table header words re-extracted
+13159,2026-01-01,2026-07-01,194,substantive,9.6 years changed to 10.6 years
+13159,2026-01-01,2026-07-01,268,formatting,page header fragment
+13159,2026-01-01,2026-07-01,275,formatting,footnote numbers and table cell fragments

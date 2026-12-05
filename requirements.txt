@@ -1,0 +1,7 @@
+requests
+beautifulsoup4
+pymupdf
+rapidfuzz
+pytest
+google-genai
+pydantic
