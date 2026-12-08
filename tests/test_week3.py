@@ -43,3 +43,21 @@ def test_old_and_new_date_cases_expect_different_versions(tmp_path):
         r = Agent(st, RuleLLM()).ask(c["question"], "2026-12-05")
         assert run_evals.score(c, r, st)["version_ok"], c["question"]
  
+ 
+def test_judge_sees_every_changed_paragraph_with_old_and_new(tmp_path):
+    import run_evals
+    st = build_demo(Store(str(tmp_path / "d.db")))
+    case = [c for c in generate_cases(st, "2026-12-05") if c["kind"] == "diff"][-1]
+    srcs = "\n".join(run_evals.diff_sources(st, case, {"citations": [], "changes": [], "answer": ""}))
+    assert "[para 2 | modified]" in srcs and "[para 5 | removed]" in srcs and "was para 7" in srcs
+    assert "OLD:" in srcs and "NEW:" in srcs and "[-quarter.]" in srcs and "[+month.]" in srcs
+ 
+ 
+def test_asof_topic_words_exist_in_both_versions(tmp_path):
+    st = Store(str(tmp_path / "t.db"))
+    st.add_version(7001, "2026-01-01", split_paragraphs(OLD), title="Demo")
+    st.add_version(7001, "2026-04-01", split_paragraphs(NEW), title="Demo")
+    old_case = next(c for c in generate_cases(st, "2026-12-05") if c["id"].endswith("-old"))
+    topic = old_case["question"].split("say about ")[1].rstrip("?").split()
+    assert topic and all(w in OLD.lower() for w in topic)
+ 

@@ -24,6 +24,7 @@ eval/judge_labels.csv (column 'human': yes/no) and --agreement prints Cohen's ka
 import argparse
 import csv
 import json
+import math
 import os
 import re
 import sys
@@ -44,22 +45,32 @@ RUNS = os.path.join(HERE, "runs")
 JUDGE_FILE = os.path.join(HERE, "judge_labels.csv")
 STOP = set("""the and for with that this which shall such from have been under these those other their there where
 when than then into onto upon also only being were will would should could about after before above below
-paragraph directions direction bank banks reserve india capital per cent""".split())
+paragraph directions direction bank banks reserve india capital per cent therefore further since example
+however whether provided including included include unless within without between among which while where
+whereas hereby herein thereof therein above mentioned following respect respectively purpose purposes case cases
+apply applies applicable applied require required requires requirement requirements regard regards given given
+manner means account accounts amount amounts total basis level levels shown should must other""".split())
 TAX_CASES = [(800_000, "2025-26", {}), (1_275_000, "2025-26", {}), (1_500_000, "2025-26", {"80C": 150_000}),
              (2_000_000, "2024-25", {"80C": 150_000, "80D": 25_000}), (5_200_000, "2026-27", {})]
  
  
-def _keywords(text, other_text, n=4):
-    """Distinctive words of a paragraph version: in this text, not in the other version, not stop words."""
-    other = set(bag(other_text or ""))
-    words = [w.strip("().,;:[]'\"") for w in bag(text)]
-    words = [w for w in words if len(w) >= 5 and w.isalpha() and w not in STOP and w not in other]
-    seen, out = set(), []
-    for w in words:
-        if w not in seen:
-            seen.add(w)
-            out.append(w)
-    return out[:n]
+def _idf(paragraphs):
+    df = {}
+    for p in paragraphs:
+        for w in set(bag(p["text"])):
+            df[w] = df.get(w, 0) + 1
+    n = len(paragraphs) or 1
+    return {w: math.log(n / k) for w, k in df.items()}
+ 
+ 
+def _topic(c, idf, n=4):
+    """Words that name what the paragraph is ABOUT, present in both versions (so the same question is fair at an
+    old and a new date) and rare in the direction (so BM25 can find it). Falls back to new-only words."""
+    after = [w.strip("().,;:[]'\"") for w in bag(c["after"] or "")]
+    both = set(bag(c["before"] or "")) if c["before"] else set(after)
+    words = [w for w in dict.fromkeys(after) if len(w) >= 5 and w.isalpha() and w not in STOP and w in both]
+    words.sort(key=lambda w: -idf.get(w, 0))
+    return words[:n]
  
  
 def _inside(start, end, today):
@@ -112,10 +123,12 @@ def generate_cases(st, today=None, max_per_pair=1):
                           "expect": {"candidates": candidates, "from": prev["version_date"],
                                      "to": cur["version_date"]}})
             made = 0
-            for c in sorted(changed, key=lambda c: -len(_keywords(c["after"], c["before"]))):
-                kw = _keywords(c["after"], c["before"])
-                kw_old = _keywords(c["before"], c["after"]) if c["before"] else []
-                if len(kw) < 3:
+            paras = st.paragraphs(did, cur["version_date"])
+            idf = _idf(paras)
+            rare = min(2.0, 0.6 * math.log(max(len(paras), 2)))     # word in under ~13% of paragraphs (or tiny docs)
+            for c in sorted(changed, key=lambda c: -sum(idf.get(w, 0) for w in _topic(c, idf))):
+                kw = _topic(c, idf)
+                if len(kw) < 3 or sum(idf.get(w, 0) for w in kw) / len(kw) < rare:   # too generic to find
                     continue
                 topic = " ".join(kw)
                 d_new = _inside(cur["version_date"], cur["valid_to"], today)
@@ -123,12 +136,11 @@ def generate_cases(st, today=None, max_per_pair=1):
                               "direction_id": did,
                               "question": f"As of {d_new}, what does direction {did} say about {topic}?",
                               "expect": {"version": cur["version_date"], "para": c["para_no"]}})
-                if c["before"] and len(kw_old) >= 2:
+                if c["before"]:          # same question, earlier date: must cite the earlier version
                     d_old = _inside(prev["version_date"], prev["valid_to"], today)
-                    topic_old = " ".join((kw_old + kw)[:4])
                     cases.append({"id": f"{did}-asof-{cur['version_date']}-p{c['para_no']}-old", "kind": "asof",
                                   "direction_id": did,
-                                  "question": f"As of {d_old}, what does direction {did} say about {topic_old}?",
+                                  "question": f"As of {d_old}, what does direction {did} say about {topic}?",
                                   "expect": {"version": prev["version_date"], "para": c["old_para_no"]}})
                 made += 1
                 if made >= max_per_pair:
@@ -184,25 +196,70 @@ class Verdict(BaseModel):
  
 JUDGE_PROMPT = """You check an answer about Indian banking regulation against the source paragraphs it cites.
 faithful = true only if every factual claim (numbers, dates, scope, obligations) is supported by the sources.
-For "what changed" answers you get OLD and NEW text: a claim that something was added, removed or changed is
-supported if the OLD and NEW texts show it. Claims about paragraphs not in the sources are unsupported.
+For "what changed" answers you get every changed paragraph with OLD text, NEW text and CHANGED chunks
+([-removed words] / [+added words]). A claim that something was added, removed or changed is supported if those
+show it; a count of changes is supported if it matches the DIFF line. A paraphrase that keeps the meaning is fine.
+Claims about paragraphs not in the sources are unsupported.
 A general overview sentence ("several paragraphs changed") is fine. Ignore style. No outside knowledge.
 """
  
  
+MAX_SRC_CHARS = 40_000     # judge prompt budget for sources (flash-lite handles far more; keeps cost low)
+ 
+ 
+def _changed_bits(c, ctx=6):
+    """'-old words / +new words' chunks with a few words of context, so the judge sees exactly what moved."""
+    out, words = [], c.get("words") or []
+    for k, (op, t) in enumerate(words):
+        if op == "=":
+            continue
+        before = words[k - 1][1].split()[-ctx:] if k and words[k - 1][0] == "=" else []
+        after = words[k + 1][1].split()[:ctx] if k + 1 < len(words) and words[k + 1][0] == "=" else []
+        out.append(f"{' '.join(before)} [{op}{t}] {' '.join(after)}".strip())
+    return out
+ 
+ 
+def diff_sources(st, case, a):
+    """Sources for a 'what changed' answer: every changed paragraph between the two versions, not just the
+    first cited ones. Paragraphs the answer names come first; each carries OLD, NEW and the changed chunks."""
+    e = case["expect"]
+    d = diff_versions(st, case["direction_id"], e["from"], e["to"])
+    named = {c["para_no"] for c in a["citations"]} | {c["para_no"] for c in a["changes"]}
+    named |= set(re.findall(r"(?:para(?:graph)?s?\.?\s*)(\d+[A-Z]?)", a["answer"], flags=re.I))
+    changes = sorted(d["changes"], key=lambda c: (c["para_no"] or c["old_para_no"]) not in named)
+    srcs, used = [f"[DIFF direction {case['direction_id']} version {d['from_version']} -> {d['to_version']}: "
+                  f"{len(d['changes'])} changed paragraphs, summary {d.get('summary')}]"], 0
+    for c in changes:
+        no = c["para_no"] or c["old_para_no"]
+        parts = [f"[para {no} | {c['type']}" + (f" | was para {c['old_para_no']}" if c["type"].startswith("renumbered") else "") + "]"]
+        if c["before"]:
+            parts.append(f"OLD: {c['before'][:1200]}")
+        if c["after"]:
+            parts.append(f"NEW: {c['after'][:1200]}")
+        bits = _changed_bits(c)
+        if bits:
+            parts.append("CHANGED: " + " | ".join(bits)[:800])
+        for n in c.get("amendment_notes") or []:
+            parts.append(f"RBI NOTE: {n[:300]}")
+        block = "\n".join(parts)
+        if used + len(block) > MAX_SRC_CHARS:
+            srcs.append(f"[{len(changes) - len(srcs) + 1} more changed paragraphs not shown]")
+            break
+        srcs.append(block)
+        used += len(block)
+    return srcs
+ 
+ 
 def judge(llm, st, case, r):
     a = r["answer"]
-    srcs = []
-    versions = [None]
-    if case["kind"] == "diff":       # a "what changed" answer needs the old text too, or nothing can be checked
-        versions = [case["expect"]["from"], None]
-    for c in a["citations"][:6]:
-        for v in versions:
-            vd = v or c["version_date"]
-            rows = [p for p in st.paragraphs(c["direction_id"], vd) if p["para_no"] == c["para_no"]]
+    if case["kind"] == "diff":
+        srcs = diff_sources(st, case, a)
+    else:
+        srcs = []
+        for c in a["citations"][:6]:
+            rows = [p for p in st.paragraphs(c["direction_id"], c["version_date"]) if p["para_no"] == c["para_no"]]
             if rows:
-                tag = "OLD" if v else "NEW" if case["kind"] == "diff" else ""
-                srcs.append(f"[{tag} direction {c['direction_id']} para {c['para_no']} version {vd}] "
+                srcs.append(f"[direction {c['direction_id']} para {c['para_no']} version {c['version_date']}] "
                             f"{rows[0]['text'][:1500]}")
     if not srcs:
         return None
