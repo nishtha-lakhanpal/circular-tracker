@@ -6,3 +6,5 @@ data/llm_cache/
 .env
 eval/runs/
 eval/label_results_*.csv
+.gradio/
+*.code-workspace
