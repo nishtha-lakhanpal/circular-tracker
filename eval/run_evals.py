@@ -33,7 +33,7 @@ from datetime import date, datetime, timedelta
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, ".."))
  
-from pydantic import BaseModel, Field  # noqa: E402
+from pydantic import BaseModel, Field  # noqa: E402  # pyright: ignore[reportMissingImports]
  
 from tracker.agent import Agent  # noqa: E402
 from tracker.diff import bag, diff_versions  # noqa: E402
@@ -336,11 +336,16 @@ def main(argv=None):
             except QuotaExceeded as e:
                 print(f"Quota reached after {len(results)} cases. Run again with --resume later. {e}")
                 break
+            except Exception as e:      # network still down after retries: skip, --resume runs it again
+                print(f"  SKIP {c['id']}  ({type(e).__name__}: {str(e)[:80]}) -- run again with --resume")
+                continue
             f.write(json.dumps(row, ensure_ascii=False) + "\n")
             f.flush()
             results.append(row)
             fails = [k for k, v in row["checks"].items() if v is False or (k == "diff_recall" and v < 0.8)]
             print(f"  {'PASS' if not fails else 'FAIL'} {c['id']}" + (f"  ({', '.join(fails)})" if fails else ""))
+            for claim in (row.get("unsupported") or [])[:2] if "faithful" in fails else []:
+                print(f"      judge: unsupported -> {claim[:150]}")
  
     # ---- summary: pass rate per check ----
     print(f"\nRESULTS ({mode}, {len(results)} cases)")

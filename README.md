@@ -8,6 +8,8 @@ The LLM (Gemini) chooses tools and writes the answer; every rule, number and dat
 
 > Learning project, not legal or tax advice.
 
+![demo](docs/demo.gif)
+
 ```text
 > What changed in direction 13159 between January and July 2026?
 Between January and July 2026, direction 13159 underwent several modifications ...
@@ -32,20 +34,20 @@ Between January and July 2026, direction 13159 underwent several modifications .
   cached on disk; when the daily quota runs out, answers fall back to rule mode and say so.
 - **Measured.** A generated end-to-end eval, an LLM judge, and agreement (Cohen's kappa) against human labels.
 
-## Results (5 Dec 2026, gemini-3.1-flash-lite, 31 generated cases, RBI direction 13159, 9 versions)
+## Results (8 Dec 2026, gemini-3.1-flash-lite, 31 generated cases, RBI direction 13159, 9 versions)
 | Check | Score |
 | --- | --- |
-| Cites the version in force on the asked date | 0.88 |
-| Cites the exact changed paragraph | 0.75 |
-| Lists every substantive change between two versions | 1.00 |
+| Cites the version in force on the asked date | 1.00 (16/16) |
+| Cites the exact changed paragraph | 0.88 (14/16) |
+| Lists every substantive change between two versions | 1.00 (8/8) |
 | Says "nothing found" before a rule existed | 1.00 (2/2) |
 | Tax totals exact, both regimes | 1.00 (5/5) |
 | Invented citations reaching the user | 0 |
-| Faithfulness (LLM judge) | 0.73 |
+| Faithfulness (LLM judge, sees old + new text of every change) | 0.74 (17/23) |
 | Change labeller vs human labels (14 changes) | accuracy 0.86, recall 1.00, kappa 0.70 (rule baseline: 0.57, 1.00, 0.00) |
 
-Known limits: the judge marks most "what changed" answers unfaithful because it sees at most 6 cited paragraphs
-while the answer summarises more. The labeller is not always consistent across version pairs (para 118).
+Known limits: faithfulness is the weakest score; the judge now sees every changed paragraph, so the remaining
+fails are being traced claim by claim. For para 194 the right version is cited but a neighbouring paragraph. The labeller is not always consistent across version pairs (para 118).
 Table-heavy paragraphs are the main source of extraction noise.
 
 ## How it works
@@ -79,7 +81,7 @@ Table-heavy paragraphs are the main source of extraction noise.
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install -r requirements.txt
-python -m pytest -q                       # 54 tests, no API key needed
+python -m pytest -q                       # 60 tests, no API key needed
 python -m tracker.cli demo                # synthetic direction: as-of lookups, diff, history
 ```
 For Gemini, create `.env` with one line `GEMINI_API_KEY=...` (it is git-ignored). `GEMINI_MODEL` pins a model.
@@ -99,6 +101,17 @@ python -m tracker.cli ask "..." --offline              # same pipeline, rule-bas
 python -m tracker.cli tax --salary 1500000 --ded 80C=150000 --ded 80D=25000
 ```
 
+## App (Gradio)
+```powershell
+python app.py              # http://127.0.0.1:7860
+python app.py --share      # public gradio.live link, valid 72 hours while your PC runs it
+python app.py --offline    # never calls Gemini
+```
+Tabs: **Ask** (answer, changes, sources, raw JSON of tool calls), **Rule on a date** (version in force +
+search inside it), **What changed** (red/green word diff with LLM labels and RBI amendment notes),
+**Timeline** (versions with change counts, history of one paragraph), **Income tax** (old vs new regime step by
+step, ITR form picker). Without `data/tracker.db` it starts on the synthetic demo direction.
+
 ## Evaluate
 ```powershell
 python eval\eval_labels.py                  # labeller vs eval/change_gold.csv (your labels)
@@ -113,11 +126,9 @@ different versions; a date before the direction existed must get "nothing found"
 list every substantive change; tax answers must contain both exact totals.
 
 ## Roadmap
-- Gradio app: date picker, red/green diff view, version timeline, tax tab
-- Judge sees old and new text for every changed paragraph, not just 6
 - More directions, and SEBI master circulars as version chains
 - Table-aware PDF parsing to remove the remaining extraction noise
 
 ## Stack
 Python, SQLite, PyMuPDF, rapidfuzz, BM25, Gemini (google-genai) function calling and JSON schema output,
-Pydantic, pytest, GitHub Actions.
+Pydantic, Gradio, pytest, GitHub Actions.

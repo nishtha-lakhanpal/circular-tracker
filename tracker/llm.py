@@ -84,8 +84,10 @@ class GeminiLLM:
                     if daily or attempt == 3:
                         raise QuotaExceeded(msg[:300]) from e
                     time.sleep(20 * (attempt + 1))
-                elif any(c in msg for c in ("500", "503", "504", "UNAVAILABLE", "DEADLINE")) and attempt < 3:
-                    time.sleep(10 * (attempt + 1))
+                elif attempt < 3 and (any(c in msg for c in ("500", "503", "504", "UNAVAILABLE", "DEADLINE",
+                                                             "10060", "timed out", "Connection"))
+                                      or any(c in type(e).__name__ for c in ("Timeout", "Connect", "RemoteProtocol"))):
+                    time.sleep(10 * (attempt + 1))   # server busy or network blip: wait 10, 20, 30 s
                 else:
                     raise
  
