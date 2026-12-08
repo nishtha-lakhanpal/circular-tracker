@@ -61,3 +61,14 @@ def test_asof_topic_words_exist_in_both_versions(tmp_path):
     topic = old_case["question"].split("say about ")[1].rstrip("?").split()
     assert topic and all(w in OLD.lower() for w in topic)
  
+ 
+def test_judge_sees_edit_at_the_end_of_a_long_paragraph(tmp_path):
+    import run_evals
+    st = Store(str(tmp_path / "l.db"))
+    body = " ".join(f"word{i}" for i in range(800))
+    st.add_version(1, "2026-01-01", split_paragraphs(f"1. Title\nx\n2. Audit {body} profits reviewed annually.\n"))
+    st.add_version(1, "2026-05-01", split_paragraphs(f"1. Title\nx\n2. Audit {body} profits reviewed quarterly.\n"))
+    case = {"direction_id": 1, "expect": {"from": "2026-01-01", "to": "2026-05-01"}}
+    srcs = "\n".join(run_evals.diff_sources(st, case, {"citations": [], "changes": [], "answer": ""}))
+    assert "[-annually.]" in srcs and "[+quarterly.]" in srcs
+ 

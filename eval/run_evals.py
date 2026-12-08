@@ -33,7 +33,7 @@ from datetime import date, datetime, timedelta
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, ".."))
  
-from pydantic import BaseModel, Field  # noqa: E402  # pyright: ignore[reportMissingImports]
+from pydantic import BaseModel, Field  # noqa: E402
  
 from tracker.agent import Agent  # noqa: E402
 from tracker.diff import bag, diff_versions  # noqa: E402
@@ -197,14 +197,15 @@ class Verdict(BaseModel):
 JUDGE_PROMPT = """You check an answer about Indian banking regulation against the source paragraphs it cites.
 faithful = true only if every factual claim (numbers, dates, scope, obligations) is supported by the sources.
 For "what changed" answers you get every changed paragraph with OLD text, NEW text and CHANGED chunks
-([-removed words] / [+added words]). A claim that something was added, removed or changed is supported if those
+([-removed words] / [+added words], one chunk per line, with context). Long paragraphs show only their start
+plus the CHANGED chunks; judge edits from the CHANGED lines. A claim that something was added, removed or changed is supported if those
 show it; a count of changes is supported if it matches the DIFF line. A paraphrase that keeps the meaning is fine.
 Claims about paragraphs not in the sources are unsupported.
 A general overview sentence ("several paragraphs changed") is fine. Ignore style. No outside knowledge.
 """
  
  
-MAX_SRC_CHARS = 40_000     # judge prompt budget for sources (flash-lite handles far more; keeps cost low)
+MAX_SRC_CHARS = 80_000     # judge prompt budget for sources (flash-lite handles far more; keeps cost low)
  
  
 def _changed_bits(c, ctx=6):
@@ -232,13 +233,17 @@ def diff_sources(st, case, a):
     for c in changes:
         no = c["para_no"] or c["old_para_no"]
         parts = [f"[para {no} | {c['type']}" + (f" | was para {c['old_para_no']}" if c["type"].startswith("renumbered") else "") + "]"]
+        bits = _changed_bits(c, ctx=25)
+        long_para = max(len(c["before"] or ""), len(c["after"] or "")) > 2500
+        # Long paragraphs: the edit is often past any fixed cut-off, so show the start of each version (what the
+        # paragraph is about) plus every changed chunk with 25 words of context, in full.
+        cut = 600 if long_para and bits else 2500
         if c["before"]:
-            parts.append(f"OLD: {c['before'][:1200]}")
+            parts.append(f"OLD: {c['before'][:cut]}" + (" ..." if len(c["before"]) > cut else ""))
         if c["after"]:
-            parts.append(f"NEW: {c['after'][:1200]}")
-        bits = _changed_bits(c)
+            parts.append(f"NEW: {c['after'][:cut]}" + (" ..." if len(c["after"]) > cut else ""))
         if bits:
-            parts.append("CHANGED: " + " | ".join(bits)[:800])
+            parts.append("CHANGED:\n  " + "\n  ".join(bits)[:6000])
         for n in c.get("amendment_notes") or []:
             parts.append(f"RBI NOTE: {n[:300]}")
         block = "\n".join(parts)
@@ -260,7 +265,7 @@ def judge(llm, st, case, r):
             rows = [p for p in st.paragraphs(c["direction_id"], c["version_date"]) if p["para_no"] == c["para_no"]]
             if rows:
                 srcs.append(f"[direction {c['direction_id']} para {c['para_no']} version {c['version_date']}] "
-                            f"{rows[0]['text'][:1500]}")
+                            f"{rows[0]['text'][:4000]}")
     if not srcs:
         return None
     prompt = JUDGE_PROMPT + f"\nQUESTION: {case['question']}\nANSWER: {a['answer']}\nSOURCES:\n" + "\n".join(srcs)
